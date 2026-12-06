@@ -76,18 +76,10 @@ async Task<Dictionary<int, (string Title, string Created)>> GetWorkItemInfo(stri
     return result;
 }
 
-string Csv(string? value)
-{
-    value ??= "";
-    // Stop Excel from treating text as a formula
-    if (value.Length > 0 && "=+-@".Contains(value[0])) value = "'" + value;
-    return value.IndexOfAny(new[] { ',', '"', '\n', '\r' }) >= 0
-        ? $"\"{value.Replace("\"", "\"\"")}\""
-        : value;
-}
-
-var me = (await GetJson($"{org}/_apis/connectionData"))
-    .GetProperty("authenticatedUser").GetProperty("id").GetString()!;
+var connection = await GetJson($"{org}/_apis/connectionData");
+var me = connection.GetProperty("authenticatedUser").GetProperty("id").GetString()!;
+var myName = connection.GetProperty("authenticatedUser").TryGetProperty("providerDisplayName", out var dn)
+    ? dn.GetString() ?? "" : "";
 
 var projects = (await GetJson($"{org}/_apis/projects?$top=500&api-version=7.1"))
     .GetProperty("value").EnumerateArray()
@@ -219,15 +211,10 @@ foreach (var project in projects)
     }
 }
 
-// ---- CSV export ----
+/// ---- Excel report ----
 Directory.CreateDirectory(outputFolder);
-var csvPath = Path.Combine(outputFolder, $"AppraisalEvidence-{DateTime.Now:yyyyMMdd-HHmmss}.csv");
-
-var lines = new List<string> { "Category,Project,Id,Title,Url,Date,Detail" };
-lines.AddRange(evidence
-    .OrderBy(e => e.Category).ThenBy(e => e.Date)
-    .Select(e => string.Join(",", Csv(e.Category), Csv(e.Project), e.Id, Csv(e.Title), Csv(e.Url), Csv(e.Date), Csv(e.Detail))));
-File.WriteAllLines(csvPath, lines, new UTF8Encoding(true)); // BOM so Excel reads UTF-8 correctly
+var reportPath = Path.Combine(outputFolder, $"Appraisal-Technical-Evidence-{DateTime.Now:yyyyMMdd-HHmmss}.xlsx");
+ExcelReport.Save(reportPath, myName, from, to, org, keyword, evidence);
 
 Console.WriteLine();
 Console.WriteLine($"PRs reviewed (commented): {reviewed}");
@@ -235,6 +222,6 @@ Console.WriteLine($"PRs approved:             {approved}");
 Console.WriteLine($"Tasks created:            {tasks}");
 Console.WriteLine($"Technical breakdowns:     {breakdowns}");
 Console.WriteLine();
-Console.WriteLine($"Evidence saved to: {csvPath}");
+Console.WriteLine($"Appraisal report saved to: {reportPath}");
 
 record Evidence(string Category, string Project, int Id, string Title, string Url, string Date, string Detail);

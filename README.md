@@ -46,12 +46,12 @@ Placeholders filled in by the app: `{project}`, `{from}`, `{to}`, `{keyword}`.
 - `StartDate` and `EndDate`: the appraisal window (`yyyy-MM-dd`)
 - `BreakdownKeyword`: the text your breakdown comments contain, such as `Technical Breakdown`
 
-### 4. CSV evidence export (appsettings.json)
-After each run the app writes `AppraisalEvidence-<timestamp>.csv` with one row per counted item:
+### 4. Excel evidence export (appsettings.json)
+After each run the app writes `AppraisalEvidence-<timestamp>.xlsx` with one row per counted item:
 Category, Project, Id, Title, Url, Date, Detail.
 
 `Output:Folder` sets where it is saved. Leave it empty to use your Documents folder.
-The CSV contains your work item and PR titles, so don't commit it to a public repo.
+The Excel file contains your work item and PR titles, so don't commit it to a public repo.
 
 ## Run
 Press **F5** in Visual Studio, or run `dotnet run`. The app scans every project in the organization and prints the four counts.
