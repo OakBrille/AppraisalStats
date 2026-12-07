@@ -21,6 +21,8 @@ var pat = Require("AzureDevOps:Pat");
 var keyword = Require("AzureDevOps:BreakdownKeyword");
 var tasksTemplate = Require("Wiql:Tasks");
 var storiesTemplate = Require("Wiql:BreakdownStories");
+var issuesTemplate = Require("Wiql:IssuesCreated");
+var assignedTemplate = Require("Wiql:TasksAssigned");
 
 var outputFolder = config["Output:Folder"];
 if (string.IsNullOrWhiteSpace(outputFolder))
@@ -85,7 +87,7 @@ var projects = (await GetJson($"{org}/_apis/projects?$top=500&api-version=7.1"))
     .GetProperty("value").EnumerateArray()
     .Select(p => p.GetProperty("name").GetString()!).ToList();
 
-int reviewed = 0, approved = 0, tasks = 0, breakdowns = 0;
+int reviewed = 0, approved = 0, tasks = 0, breakdowns = 0, myPrsApproved = 0, assigned = 0, issues = 0;
 var evidence = new List<Evidence>();
 
 foreach (var project in projects)
@@ -117,13 +119,30 @@ foreach (var project in projects)
             var repo = pr.GetProperty("repository");
             var repoId = repo.GetProperty("id").GetString();
             var repoName = repo.GetProperty("name").GetString() ?? "";
-            var createdByMe = pr.GetProperty("createdBy").GetProperty("id").GetString() == me;
 
-            if (createdByMe) continue;
+            var createdByMe = pr.GetProperty("createdBy").GetProperty("id").GetString() == me;
 
             var title = pr.TryGetProperty("title", out var tt) ? tt.GetString() ?? "" : "";
             var prDate = pr.GetProperty("creationDate").GetDateTime().ToUniversalTime().ToString("yyyy-MM-dd");
             var prUrl = $"{org}/{p}/_git/{Uri.EscapeDataString(repoName)}/pullrequest/{prId}";
+
+            if (createdByMe)
+            {
+                if (pr.TryGetProperty("reviewers", out var myReviewers))
+                {
+                    var approvers = myReviewers.EnumerateArray()
+                        .Where(rv => rv.GetProperty("id").GetString() != me && rv.GetProperty("vote").GetInt32() >= 5)
+                        .Select(rv => rv.TryGetProperty("displayName", out var nm) ? nm.GetString() ?? "" : "")
+                        .ToList();
+                    if (approvers.Count > 0)
+                    {
+                        myPrsApproved++;
+                        evidence.Add(new Evidence("My PR approved", project, prId, title, prUrl, prDate,
+                            $"{pr.GetProperty("status").GetString()}; approved by {string.Join(", ", approvers)}"));
+                    }
+                }
+                continue;
+            }
 
             if (pr.TryGetProperty("reviewers", out var reviewers))
             {
@@ -176,6 +195,38 @@ foreach (var project in projects)
         }
     }
 
+    // ---- Issues created by me ----
+    var issueIds = (await PostJson($"{org}/{p}/_apis/wit/wiql?api-version=7.1", new { query = Fill(issuesTemplate) }))
+        .GetProperty("workItems").EnumerateArray().Select(w => w.GetProperty("id").GetInt32()).ToList();
+    issues += issueIds.Count;
+
+    if (issueIds.Count > 0)
+    {
+        var info = await GetWorkItemInfo(p, issueIds);
+        foreach (var id in issueIds)
+        {
+            var (title, created) = info.TryGetValue(id, out var i) ? i : ("", "");
+            evidence.Add(new Evidence("Issue created", project, id, title,
+                $"{org}/{p}/_workitems/edit/{id}", created, "Issue or Bug"));
+        }
+    }
+
+    // ---- Dev tasks assigned to me ----
+    var assignedIds = (await PostJson($"{org}/{p}/_apis/wit/wiql?api-version=7.1", new { query = Fill(assignedTemplate) }))
+        .GetProperty("workItems").EnumerateArray().Select(w => w.GetProperty("id").GetInt32()).ToList();
+    assigned += assignedIds.Count;
+
+    if (assignedIds.Count > 0)
+    {
+        var info = await GetWorkItemInfo(p, assignedIds);
+        foreach (var id in assignedIds)
+        {
+            var (title, created) = info.TryGetValue(id, out var i) ? i : ("", "");
+            evidence.Add(new Evidence("Task assigned", project, id, title,
+                $"{org}/{p}/_workitems/edit/{id}", created, "Dev Task assigned to you"));
+        }
+    }
+
     // ---- Technical breakdown comments on stories (query comes from appsettings.json) ----
     var storyIds = (await PostJson($"{org}/{p}/_apis/wit/wiql?api-version=7.1", new { query = Fill(storiesTemplate) }))
         .GetProperty("workItems").EnumerateArray().Select(w => w.GetProperty("id").GetInt32()).ToList();
@@ -217,9 +268,9 @@ var reportPath = Path.Combine(outputFolder, $"Appraisal-Technical-Evidence-{Date
 ExcelReport.Save(reportPath, myName, from, to, org, keyword, evidence);
 
 Console.WriteLine();
-Console.WriteLine($"PRs reviewed (commented): {reviewed}");
-Console.WriteLine($"PRs approved:             {approved}");
-Console.WriteLine($"Tasks created:            {tasks}");
+Console.WriteLine($"My PRs approved:          {myPrsApproved}");
+Console.WriteLine($"Tasks assigned to me:     {assigned}");
+Console.WriteLine($"Issues created:           {issues}");
 Console.WriteLine($"Technical breakdowns:     {breakdowns}");
 Console.WriteLine();
 Console.WriteLine($"Appraisal report saved to: {reportPath}");
